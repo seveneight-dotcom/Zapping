@@ -1,0 +1,174 @@
+name: Crea APK
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Scrivi il progetto
+        run: |
+          mkdir -p app/src/main/java/it/lorenzo/zapping
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          EOF
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.5.2' }
+          android {
+              namespace 'it.lorenzo.zapping'
+              compileSdk 34
+              defaultConfig {
+                  applicationId 'it.lorenzo.zapping'
+                  minSdk 22
+                  targetSdk 34
+                  versionCode 1
+                  versionName '1.0'
+              }
+          }
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.INTERNET"/>
+            <uses-feature android:name="android.software.leanback" android:required="false"/>
+            <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
+            <application android:label="Zapping TV">
+              <activity android:name=".MainActivity" android:exported="true"
+                  android:screenOrientation="landscape"
+                  android:configChanges="keyboard|keyboardHidden|orientation|screenSize"
+                  android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                  <category android:name="android.intent.category.LEANBACK_LAUNCHER"/>
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          EOF
+          cat > app/src/main/java/it/lorenzo/zapping/MainActivity.java <<'EOF'
+          package it.lorenzo.zapping;
+
+          import android.app.Activity;
+          import android.os.Bundle;
+          import android.os.SystemClock;
+          import android.view.*;
+          import android.webkit.*;
+          import android.widget.*;
+
+          public class MainActivity extends Activity {
+              private final String[][] canali = {
+                  {"Rai 1", "https://www.raiplay.it/dirette/rai1"},
+                  {"Canale 5", "https://mediasetinfinity.mediaset.it/diretta/canale5_cC5"},
+                  {"La7", "https://www.la7.it/dirette-tv"}
+              };
+              private int n = 0;
+              private boolean puntatore = false;
+              private float x = 400, y = 300;
+              private WebView web;
+              private View punto;
+
+              @Override
+              protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                  FrameLayout root = new FrameLayout(this);
+                  web = new WebView(this);
+                  WebSettings s = web.getSettings();
+                  s.setJavaScriptEnabled(true);
+                  s.setDomStorageEnabled(true);
+                  s.setMediaPlaybackRequiresUserGesture(false);
+                  s.setUseWideViewPort(true);
+                  s.setLoadWithOverviewMode(true);
+                  s.setUserAgentString("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36");
+                  web.setWebViewClient(new WebViewClient());
+                  web.setWebChromeClient(new WebChromeClient() {
+                      @Override
+                      public void onPermissionRequest(PermissionRequest r) {
+                          for (String p : r.getResources()) {
+                              if (PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID.equals(p)) {
+                                  r.grant(new String[]{p});
+                                  return;
+                              }
+                          }
+                          r.deny();
+                      }
+                  });
+                  root.addView(web);
+                  punto = new View(this);
+                  punto.setBackgroundColor(0xFFFF3B30);
+                  punto.setVisibility(View.GONE);
+                  root.addView(punto, new FrameLayout.LayoutParams(20, 20));
+                  setContentView(root);
+                  apri(0);
+              }
+
+              private void apri(int i) {
+                  n = (i + canali.length) % canali.length;
+                  web.loadUrl(canali[n][1]);
+                  Toast.makeText(this, canali[n][0], Toast.LENGTH_SHORT).show();
+              }
+
+              @Override
+              public boolean dispatchKeyEvent(KeyEvent e) {
+                  int k = e.getKeyCode();
+                  boolean giu = e.getAction() == KeyEvent.ACTION_DOWN;
+                  if (k == KeyEvent.KEYCODE_MENU) {
+                      if (giu) {
+                          puntatore = !puntatore;
+                          punto.setVisibility(puntatore ? View.VISIBLE : View.GONE);
+                          muovi(0, 0);
+                      }
+                      return true;
+                  }
+                  if (puntatore) {
+                      if (k == KeyEvent.KEYCODE_DPAD_UP) { if (giu) muovi(0, -30); return true; }
+                      if (k == KeyEvent.KEYCODE_DPAD_DOWN) { if (giu) muovi(0, 30); return true; }
+                      if (k == KeyEvent.KEYCODE_DPAD_LEFT) { if (giu) muovi(-30, 0); return true; }
+                      if (k == KeyEvent.KEYCODE_DPAD_RIGHT) { if (giu) muovi(30, 0); return true; }
+                      if (k == KeyEvent.KEYCODE_DPAD_CENTER) { if (!giu) tocca(); return true; }
+                  } else {
+                      if (k == KeyEvent.KEYCODE_DPAD_UP) { if (giu && e.getRepeatCount() == 0) apri(n + 1); return true; }
+                      if (k == KeyEvent.KEYCODE_DPAD_DOWN) { if (giu && e.getRepeatCount() == 0) apri(n - 1); return true; }
+                  }
+                  return super.dispatchKeyEvent(e);
+              }
+
+              private void muovi(int dx, int dy) {
+                  if (dy > 0 && y >= web.getHeight() - 30) web.scrollBy(0, 200);
+                  if (dy < 0 && y <= 30) web.scrollBy(0, -200);
+                  x = Math.max(0, Math.min(web.getWidth() - 20, x + dx));
+                  y = Math.max(0, Math.min(web.getHeight() - 20, y + dy));
+                  punto.setX(x);
+                  punto.setY(y);
+              }
+
+              private void tocca() {
+                  long t = SystemClock.uptimeMillis();
+                  MotionEvent a = MotionEvent.obtain(t, t, MotionEvent.ACTION_DOWN, x, y, 0);
+                  MotionEvent b = MotionEvent.obtain(t, t + 80, MotionEvent.ACTION_UP, x, y, 0);
+                  web.dispatchTouchEvent(a);
+                  web.dispatchTouchEvent(b);
+                  a.recycle();
+                  b.recycle();
+              }
+          }
+          EOF
+      - name: Compila
+        run: gradle :app:assembleDebug
+      - name: Pubblica APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk tv.apk
+          gh release create "v${{ github.run_number }}" tv.apk --repo "${{ github.repository }}" --title "Zapping TV ${{ github.run_number }}" --notes "Prototipo"
